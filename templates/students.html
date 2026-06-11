@@ -1,0 +1,195 @@
+{% extends 'base.html' %}
+
+{% block title %}Student Directory{% endblock %}
+{% block subtitle %}Manage college profiles and verify facial model enrollment statuses{% endblock %}
+
+{% block content %}
+<div class="glass-panel">
+    <!-- Top actions bar -->
+    <div class="filters-row">
+        <!-- Search bar -->
+        <div class="form-group flex-grow-1">
+            <label for="search-input">Search Students</label>
+            <input type="text" id="search-input" class="form-control" placeholder="Search by name or roll number..." autocomplete="off">
+        </div>
+        
+        <!-- Department filter -->
+        <div class="form-group" style="min-width: 200px;">
+            <label for="dept-filter">Filter by Department</label>
+            <select id="dept-filter" class="form-control">
+                <option value="All">All Departments</option>
+                {% for dept in departments %}
+                <option value="{{ dept }}">{{ dept }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        
+        <!-- Add Student button -->
+        <div class="form-group flex-grow-0" style="min-width: auto;">
+            <a href="{{ url_for('register_page') }}" class="btn-primary">
+                <i class="fas fa-plus"></i> Enroll Student
+            </a>
+        </div>
+    </div>
+    
+    <!-- Directory Table -->
+    <div class="table-responsive mt-3">
+        <table class="custom-table" id="students-table">
+            <thead>
+                <tr>
+                    <th>Photo</th>
+                    <th>Roll Number</th>
+                    <th>Name</th>
+                    <th>Department</th>
+                    <th>Contact Info</th>
+                    <th>Aura Registration</th>
+                    <th style="text-align: center;">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for student in students %}
+                <tr data-student-id="{{ student.id }}" data-dept="{{ student.department }}">
+                    <td>
+                        <div style="width: 40px; height: 40px; border-radius: 50%; overflow: hidden; background: rgba(255,255,255,0.05); border: 1px solid var(--panel-border); display: flex; align-items: center; justify-content: center;">
+                            {% if student.face_registered %}
+                            <img src="{{ url_for('static', filename='uploads/' + student.id|string + '/profile.jpg') }}" alt="Profile" style="width: 100%; height: 100%; object-fit: cover;">
+                            {% else %}
+                            <i class="fas fa-user text-muted" style="font-size: 1.1rem;"></i>
+                            {% endif %}
+                        </div>
+                    </td>
+                    <td><strong>{{ student.roll_number }}</strong></td>
+                    <td>{{ student.name }}</td>
+                    <td>{{ student.department }}</td>
+                    <td>
+                        <div style="font-size: 0.85rem; color: var(--text-secondary);">
+                            <i class="fas fa-envelope" style="width: 16px; margin-right: 0.25rem;"></i>{{ student.email }}<br>
+                            <i class="fas fa-phone" style="width: 16px; margin-right: 0.25rem;"></i>{{ student.mobile }}
+                        </div>
+                    </td>
+                    <td>
+                        {% if student.face_registered %}
+                        <span class="badge badge-success"><i class="fas fa-check-circle"></i> Enrolled</span>
+                        {% else %}
+                        <span class="badge badge-danger"><i class="fas fa-clock"></i> Pending Scan</span>
+                        {% endif %}
+                    </td>
+                    <td style="text-align: center;">
+                        <button class="btn-secondary delete-student-btn" data-id="{{ student.id }}" data-name="{{ student.name }}" style="padding: 0.45rem 0.75rem; border-radius: 8px; color: var(--accent-red); border-color: rgba(239, 68, 68, 0.15);" title="Delete Student">
+                            <i class="fas fa-trash-can"></i>
+                        </button>
+                    </td>
+                </tr>
+                {% else %}
+                <tr class="no-records-row">
+                    <td colspan="7" class="text-secondary" style="text-align: center; padding: 3rem;">
+                        <i class="fas fa-users-slash" style="font-size: 3rem; margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
+                        No students enrolled in the system yet.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const searchInput = document.getElementById('search-input');
+    const deptFilter = document.getElementById('dept-filter');
+    const table = document.getElementById('students-table');
+    const rows = table.querySelectorAll('tbody tr:not(.no-records-row)');
+
+    // Combined Search and Filter logic
+    function filterTable() {
+        const query = searchInput.value.toLowerCase().trim();
+        const selectedDept = deptFilter.value;
+        let visibleCount = 0;
+
+        rows.forEach(row => {
+            const roll = row.cells[1].textContent.toLowerCase();
+            const name = row.cells[2].textContent.toLowerCase();
+            const dept = row.getAttribute('data-dept');
+            
+            const matchesSearch = roll.includes(query) || name.includes(query);
+            const matchesDept = selectedDept === 'All' || dept === selectedDept;
+
+            if (matchesSearch && matchesDept) {
+                row.style.display = '';
+                visibleCount++;
+            } else {
+                row.style.display = 'none';
+            }
+        });
+
+        // Toggle "no records" label
+        let noRecordsRow = table.querySelector('.no-records-filtered');
+        if (visibleCount === 0 && rows.length > 0) {
+            if (!noRecordsRow) {
+                noRecordsRow = document.createElement('tr');
+                noRecordsRow.className = 'no-records-filtered';
+                noRecordsRow.innerHTML = `
+                    <td colspan="7" class="text-secondary" style="text-align: center; padding: 2rem;">
+                        No students match your search filters.
+                    </td>
+                `;
+                table.querySelector('tbody').appendChild(noRecordsRow);
+            }
+        } else if (noRecordsRow) {
+            noRecordsRow.remove();
+        }
+    }
+
+    if (searchInput) searchInput.addEventListener('input', filterTable);
+    if (deptFilter) deptFilter.addEventListener('change', filterTable);
+
+    // Delete Student Trigger
+    const deleteButtons = document.querySelectorAll('.delete-student-btn');
+    deleteButtons.forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const studentId = btn.getAttribute('data-id');
+            const studentName = btn.getAttribute('data-name');
+            
+            if (confirm(`Are you absolutely sure you want to delete ${studentName}? This will permanently remove their profile and all attendance records.`)) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+
+                try {
+                    const response = await fetch(`/api/students/delete/${studentId}`, {
+                        method: 'DELETE'
+                    });
+                    const result = await response.json();
+
+                    if (result.success) {
+                        showToast('Deleted', `${studentName}'s profile has been removed.`, 'success');
+                        
+                        // Animate and remove row
+                        const row = table.querySelector(`tr[data-student-id="${studentId}"]`);
+                        row.style.transition = 'all 0.5s ease';
+                        row.style.opacity = '0';
+                        row.style.transform = 'translateY(15px)';
+                        
+                        setTimeout(() => {
+                            row.remove();
+                            // Refresh rows array
+                            location.reload(); // Quick refresh to update totals
+                        }, 500);
+                    } else {
+                        showToast('Error', result.message || 'Deletion failed.', 'error');
+                        btn.disabled = false;
+                        btn.innerHTML = '<i class="fas fa-trash-can"></i>';
+                    }
+                } catch (err) {
+                    console.error(err);
+                    showToast('Connection Error', 'Failed to submit request.', 'error');
+                    btn.disabled = false;
+                    btn.innerHTML = '<i class="fas fa-trash-can"></i>';
+                }
+            }
+        });
+    });
+});
+</script>
+{% endblock %}

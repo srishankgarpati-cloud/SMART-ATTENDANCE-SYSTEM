@@ -1,0 +1,336 @@
+{% extends 'base.html' %}
+
+{% block title %}Register Student Face{% endblock %}
+{% block subtitle %}Enroll new student profile and scan facial identity vectors{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <!-- Registration details form -->
+    <div class="col-lg-5">
+        <div class="glass-panel">
+            <h2 style="font-size: 1.25rem; margin-bottom: 1.5rem;"><i class="fas fa-id-card" style="margin-right: 0.5rem; color: var(--accent-primary);"></i> Student Details</h2>
+            <form id="student-reg-form">
+                <div class="form-group">
+                    <label for="name">Full Name</label>
+                    <input type="text" id="name" class="form-control" placeholder="e.g. John Doe" required autocomplete="off">
+                </div>
+                
+                <div class="form-group">
+                    <label for="roll_number">Roll Number / ID</label>
+                    <input type="text" id="roll_number" class="form-control" placeholder="e.g. 21CS045" required autocomplete="off">
+                </div>
+                
+                <div class="form-group">
+                    <label for="department">Department</label>
+                    <select id="department" class="form-control" required>
+                        <option value="" disabled selected>Select Department</option>
+                        <option value="Computer Science (CSE)">Computer Science (CSE)</option>
+                        <option value="Information Technology (IT)">Information Technology (IT)</option>
+                        <option value="Artificial Intelligence (AI & DS)">Artificial Intelligence (AI & DS)</option>
+                        <option value="Electronics & Communication (ECE)">Electronics & Communication (ECE)</option>
+                        <option value="Electrical & Electronics (EEE)">Electrical & Electronics (EEE)</option>
+                        <option value="Mechanical Engineering (ME)">Mechanical Engineering (ME)</option>
+                    </select>
+                </div>
+                
+                <div class="form-group">
+                    <label for="email">Institutional Email</label>
+                    <input type="email" id="email" class="form-control" placeholder="e.g. john.doe@college.edu" required autocomplete="off">
+                </div>
+                
+                <div class="form-group">
+                    <label for="mobile">Mobile Number</label>
+                    <input type="tel" id="mobile" class="form-control" placeholder="e.g. 9876543210" required autocomplete="off">
+                </div>
+                
+                <button type="submit" class="btn-primary w-100" style="margin-top: 1rem;">
+                    <i class="fas fa-user-plus"></i> Save details & Continue
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Face capturing workspace (visible after saving details) -->
+    <div class="col-lg-7">
+        <div id="webcam-section" class="glass-panel d-none" style="text-align: center;">
+            <h2 style="font-size: 1.25rem; margin-bottom: 1.25rem;"><i class="fas fa-fingerprint" style="margin-right: 0.5rem; color: var(--accent-secondary);"></i> Face Enrollment Scanner</h2>
+            
+            <div class="scanner-chamber">
+                <video id="webcam" class="webcam-feed" autoplay muted></video>
+                <canvas id="overlay-canvas" class="scanner-overlay-canvas" width="640" height="480"></canvas>
+                <div class="scanner-hud">
+                    <div class="scanner-hud-border hud-top-left"></div>
+                    <div class="scanner-hud-border hud-top-right"></div>
+                    <div class="scanner-hud-border hud-bottom-left"></div>
+                    <div class="scanner-hud-border hud-bottom-right"></div>
+                    <div class="scanner-laser-line"></div>
+                </div>
+                
+                <div class="scanner-status">
+                    <div id="status-dot" class="scanner-status-dot bg-warning"></div>
+                    <span id="status-label">Loading AI Models...</span>
+                </div>
+            </div>
+            
+            <div class="calibration-box mt-3" style="max-width: 500px; margin-left: auto; margin-right: auto; text-align: left;">
+                <div class="calibration-step">
+                    <div class="flex-grow-1">
+                        <div style="font-weight: 600; display: flex; justify-content: space-between;">
+                            <span>Capture Calibration Progress</span>
+                            <span id="progress-text">0 / 3 captures</span>
+                        </div>
+                        <div class="progress-bar-container">
+                            <div id="progress-fill" class="progress-bar-fill"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="text-secondary" id="instruction-text" style="font-size: 0.85rem; text-align: center; font-style: italic;">
+                    Please wait while models load...
+                </div>
+            </div>
+            
+            <button id="start-capture" class="btn-primary w-100 mt-3" style="max-width: 500px;" disabled>
+                <i class="fas fa-camera"></i> Start Face Capture
+            </button>
+            
+            <canvas id="capture-canvas" width="640" height="480" class="d-none"></canvas>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Load Face-API.js from CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+<script>
+// Override the register.js behavior to use client-side face-api.js descriptors
+document.addEventListener('DOMContentLoaded', () => {
+    const regForm = document.getElementById('student-reg-form');
+    const webcamSection = document.getElementById('webcam-section');
+    const video = document.getElementById('webcam');
+    const canvas = document.getElementById('capture-canvas');
+    const captureBtn = document.getElementById('start-capture');
+    const progressFill = document.getElementById('progress-fill');
+    const progressText = document.getElementById('progress-text');
+    const statusDot = document.getElementById('status-dot');
+    const statusLabel = document.getElementById('status-label');
+    const instructionText = document.getElementById('instruction-text');
+    
+    let stream = null;
+    let registeredStudentId = null;
+    let descriptors = [];
+    const requiredCaptures = 3; // Capture 3 distinct facial poses (straight, slight left, slight right)
+    let isCapturing = false;
+
+    // Load AI models from vladmandic face-api CDN repository
+    async function loadModels() {
+        try {
+            const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+            statusLabel.textContent = "Loading Face Detector...";
+            await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+            statusLabel.textContent = "Loading Landmark Regressor...";
+            await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+            statusLabel.textContent = "Loading Face Recognizer...";
+            await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+            
+            statusLabel.textContent = "Models Ready";
+            statusDot.className = "scanner-status-dot bg-success";
+            instructionText.textContent = "Fill out the registration details on the left to activate the camera.";
+        } catch (e) {
+            console.error(e);
+            statusLabel.textContent = "Failed to load models";
+            statusDot.className = "scanner-status-dot bg-danger";
+            showToast('AI Error', 'Could not load neural networks from CDN. Check your network.', 'error');
+        }
+    }
+
+    // Trigger details registration first
+    if (regForm) {
+        regForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const submitBtn = regForm.querySelector('button[type="submit"]');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+
+            const formData = {
+                roll_number: document.getElementById('roll_number').value,
+                name: document.getElementById('name').value,
+                department: document.getElementById('department').value,
+                email: document.getElementById('email').value,
+                mobile: document.getElementById('mobile').value
+            };
+
+            try {
+                const response = await fetch('/api/students', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(formData)
+                });
+                const result = await response.json();
+
+                if (result.success) {
+                    registeredStudentId = result.student_id;
+                    showToast('Saved', 'Student info saved. Activating webcam chamber.', 'success');
+                    
+                    // Display camera viewport
+                    webcamSection.classList.remove('d-none');
+                    webcamSection.scrollIntoView({ behavior: 'smooth' });
+                    
+                    // Disable detail inputs
+                    regForm.querySelectorAll('input, select, button').forEach(el => el.disabled = true);
+                    
+                    // Start webcam
+                    startCamera();
+                } else {
+                    showToast('Save Error', result.message || 'Details registration failed.', 'error');
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = '<i class="fas fa-user-plus"></i> Save details & Continue';
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Server Error', 'Could not contact backend.', 'error');
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fas fa-user-plus"></i> Save details & Continue';
+            }
+        });
+    }
+
+    async function startCamera() {
+        try {
+            statusLabel.textContent = "Acquiring camera...";
+            stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { width: 640, height: 480, facingMode: 'user' } 
+            });
+            video.srcObject = stream;
+            
+            video.onloadedmetadata = () => {
+                statusDot.className = "scanner-status-dot scanning";
+                statusLabel.textContent = "Camera Stream Active";
+                captureBtn.disabled = false;
+                instructionText.textContent = "Align face in the center of the frame and click 'Start Face Capture'.";
+            };
+        } catch (err) {
+            console.error('Camera Error:', err);
+            statusLabel.textContent = "Webcam offline";
+            statusDot.className = "scanner-status-dot bg-danger";
+            showToast('Camera Error', 'Could not start camera feed.', 'error');
+        }
+    }
+
+    function stopCamera() {
+        if (stream) {
+            stream.getTracks().forEach(track => track.stop());
+        }
+    }
+
+    if (captureBtn) {
+        captureBtn.addEventListener('click', async () => {
+            if (isCapturing) return;
+            isCapturing = true;
+            captureBtn.disabled = true;
+            captureBtn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Initializing Neural Scan...';
+            
+            descriptors = [];
+            await runScannerCaptureLoop();
+        });
+    }
+
+    async function runScannerCaptureLoop() {
+        const poses = [
+            "Look straight at the camera",
+            "Tilt your head slightly LEFT",
+            "Tilt your head slightly RIGHT"
+        ];
+        
+        for (let i = 0; i < requiredCaptures; i++) {
+            instructionText.textContent = `Pose ${i + 1}/3: ${poses[i]} (Hold Pose)`;
+            captureBtn.innerHTML = `<i class="fas fa-video fa-fade"></i> Capturing Pose ${i+1}...`;
+            
+            let poseCaptured = false;
+            while (!poseCaptured) {
+                // Pause for 1 second between scans to allow adjustments
+                await new Promise(r => setTimeout(r, 1200));
+                
+                // Perform face extraction
+                const detection = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
+                    .withFaceLandmarks()
+                    .withFaceDescriptor();
+                
+                if (detection) {
+                    descriptors.push(Array.from(detection.descriptor));
+                    poseCaptured = true;
+                    
+                    const pct = Math.round(((i + 1) / requiredCaptures) * 100);
+                    progressFill.style.width = `${pct}%`;
+                    progressText.textContent = `${i + 1} / ${requiredCaptures} scanned`;
+                    showToast('Captured', `Pose ${i + 1} registered successfully.`, 'success');
+                } else {
+                    showToast('Scan Failed', 'Face not aligned. Re-center and hold still.', 'error');
+                }
+            }
+        }
+        
+        // Finalize uploads
+        await uploadDescriptors();
+    }
+
+    async function uploadDescriptors() {
+        captureBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Submitting Face Vectors...';
+        instructionText.textContent = "Writing face mathematical embeddings to databases...";
+        
+        // Take a snapshot of canvas for profile picture
+        const ctx = canvas.getContext('2d');
+        ctx.save();
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1); // Mirror it
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        const base64Img = canvas.toDataURL('image/jpeg', 0.85);
+
+        try {
+            const response = await fetch('/api/register_face', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    student_id: registeredStudentId,
+                    descriptor: descriptors,
+                    profile_image: base64Img
+                })
+            });
+            const result = await response.json();
+
+            if (result.success) {
+                stopCamera();
+                showToast('Success', 'Student face registered successfully!', 'success');
+                captureBtn.className = "btn-primary w-100 bg-success";
+                captureBtn.innerHTML = '<i class="fas fa-check-double"></i> Enrollment Completed';
+                instructionText.textContent = "Verification model updated. Redirecting to student profile list...";
+                
+                setTimeout(() => {
+                    window.location.href = '/students';
+                }, 2000);
+            } else {
+                showToast('Error', result.message || 'Descriptor upload failed.', 'error');
+                resetCaptureBtn();
+            }
+        } catch (err) {
+            console.error(err);
+            showToast('Connection Error', 'Failed to communicate with database server.', 'error');
+            resetCaptureBtn();
+        }
+    }
+
+    function resetCaptureBtn() {
+        captureBtn.disabled = false;
+        captureBtn.className = "btn-primary w-100 mt-3";
+        captureBtn.innerHTML = '<i class="fas fa-camera"></i> Restart Face Capture';
+        instructionText.textContent = "Upload failed. Align yourself and click retry.";
+        isCapturing = false;
+    }
+
+    // Initialize models loading on load
+    loadModels();
+});
+</script>
+{% endblock %}

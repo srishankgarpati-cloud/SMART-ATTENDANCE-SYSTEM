@@ -1,0 +1,8 @@
+Flask
+Flask-SQLAlchemy
+opencv-python
+opencv-contrib-python
+numpy
+pandas
+openpyxl
+reportlab

@@ -1,0 +1,211 @@
+{% extends 'base.html' %}
+
+{% block title %}Admin Dashboard{% endblock %}
+{% block subtitle %}System analytics, metrics, and live stream status{% endblock %}
+
+{% block content %}
+<!-- KPI stats cards -->
+<div class="kpi-grid">
+    <div class="glass-panel kpi-card">
+        <div class="kpi-info">
+            <h3>Total Students</h3>
+            <div class="kpi-value">{{ total_students }}</div>
+        </div>
+        <i class="fas fa-users kpi-icon"></i>
+    </div>
+    
+    <div class="glass-panel kpi-card" style="border-left-color: var(--accent-secondary);">
+        <div class="kpi-info">
+            <h3>Face Registered</h3>
+            <div class="kpi-value">{{ registered_faces }}</div>
+        </div>
+        <i class="fas fa-face-smile-beam kpi-icon" style="background: linear-gradient(135deg, var(--accent-secondary) 0%, var(--accent-primary) 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;"></i>
+    </div>
+    
+    <div class="glass-panel kpi-card" style="border-left-color: var(--accent-green);">
+        <div class="kpi-info">
+            <h3>Checked In Today</h3>
+            <div class="kpi-value">{{ attendance_today }}</div>
+        </div>
+        <i class="fas fa-calendar-check kpi-icon" style="background: none; -webkit-text-fill-color: var(--accent-green); color: var(--accent-green);"></i>
+    </div>
+    
+    <div class="glass-panel kpi-card" style="border-left-color: var(--accent-primary);">
+        <div class="kpi-info">
+            <h3>Attendance Rate</h3>
+            <div class="kpi-value">{{ attendance_rate }}%</div>
+        </div>
+        <i class="fas fa-chart-pie kpi-icon"></i>
+    </div>
+</div>
+
+<div class="grid-2col">
+    <!-- Chart trends -->
+    <div class="glass-panel">
+        <h2 style="font-size: 1.25rem; margin-bottom: 1.5rem;"><i class="fas fa-wave-square" style="margin-right: 0.5rem; color: var(--accent-primary);"></i> Attendance Trend (Last 7 Days)</h2>
+        <div class="chart-wrapper">
+            <canvas id="trendChart"></canvas>
+        </div>
+    </div>
+    
+    <!-- Department stats -->
+    <div class="glass-panel">
+        <h2 style="font-size: 1.25rem; margin-bottom: 1.5rem;"><i class="fas fa-chart-bar" style="margin-right: 0.5rem; color: var(--accent-secondary);"></i> Department Distribution</h2>
+        <div class="chart-wrapper">
+            <canvas id="deptChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- Recent logs table -->
+<div class="glass-panel">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem;">
+        <h2 style="font-size: 1.25rem; margin: 0;"><i class="fas fa-clock-rotate-left" style="margin-right: 0.5rem; color: var(--accent-primary);"></i> Recent Check-ins</h2>
+        <a href="{{ url_for('attendance_page') }}" class="btn-primary" style="padding: 0.5rem 1rem; font-size: 0.85rem;"><i class="fas fa-camera"></i> Live Scanner</a>
+    </div>
+    
+    <div class="table-responsive">
+        <table class="custom-table">
+            <thead>
+                <tr>
+                    <th>Roll Number</th>
+                    <th>Name</th>
+                    <th>Department</th>
+                    <th>Logged Time</th>
+                    <th>Method</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in recent_logs %}
+                <tr>
+                    <td><strong>{{ log.student.roll_number }}</strong></td>
+                    <td>{{ log.student.name }}</td>
+                    <td>{{ log.student.department }}</td>
+                    <td>{{ log.timestamp.strftime('%Y-%m-%d %I:%M %p') }}</td>
+                    <td>{{ log.method }}</td>
+                    <td>
+                        <span class="badge badge-success"><i class="fas fa-check"></i> Present</span>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="6" class="text-secondary" style="text-align: center; padding: 2rem;">
+                        <i class="fas fa-history" style="font-size: 2rem; margin-bottom: 0.75rem; display: block; opacity: 0.5;"></i>
+                        No attendance marked today yet.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Chart.js CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    // Shared chart styling config
+    const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+    const gridColor = 'rgba(255, 255, 255, 0.05)';
+    const textColor = '#9ca3af';
+
+    // 1. Line Trend Chart
+    const trendCtx = document.getElementById('trendChart').getContext('2d');
+    
+    // Create subtle gradient
+    const indigoGradient = trendCtx.createLinearGradient(0, 0, 0, 250);
+    indigoGradient.addColorStop(0, 'rgba(99, 102, 241, 0.4)');
+    indigoGradient.addColorStop(1, 'rgba(99, 102, 241, 0.0)');
+
+    new Chart(trendCtx, {
+        type: 'line',
+        data: {
+            labels: {{ chart_dates | tojson }},
+            datasets: [{
+                label: 'Attendance Rate (%)',
+                data: {{ chart_rates | tojson }},
+                borderColor: '#6366f1',
+                borderWidth: 3,
+                backgroundColor: indigoGradient,
+                fill: true,
+                tension: 0.4,
+                pointBackgroundColor: '#a855f7',
+                pointBorderColor: '#fff',
+                pointHoverRadius: 7,
+                pointRadius: 4
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { color: textColor, font: { family: 'Inter' } }
+                },
+                y: {
+                    min: 0,
+                    max: 100,
+                    grid: { color: gridColor },
+                    ticks: { color: textColor, font: { family: 'Inter' } }
+                }
+            }
+        }
+    });
+
+    // 2. Bar Chart Department
+    const deptCtx = document.getElementById('deptChart').getContext('2d');
+    new Chart(deptCtx, {
+        type: 'bar',
+        data: {
+            labels: {{ dept_labels | tojson }},
+            datasets: [
+                {
+                    label: 'Total Students',
+                    data: {{ dept_student_counts | tojson }},
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    borderColor: 'rgba(255, 255, 255, 0.15)',
+                    borderWidth: 1,
+                    borderRadius: 6
+                },
+                {
+                    label: 'Present Today',
+                    data: {{ dept_present_counts | tojson }},
+                    backgroundColor: 'rgba(168, 85, 247, 0.85)',
+                    borderColor: '#a855f7',
+                    borderWidth: 1,
+                    borderRadius: 6
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: 'top',
+                    labels: { color: '#9ca3af', font: { family: 'Inter', size: 11 } }
+                }
+            },
+            scales: {
+                x: {
+                    grid: { display: false },
+                    ticks: { color: textColor, font: { family: 'Inter' } }
+                },
+                y: {
+                    beginAtZero: true,
+                    grid: { color: gridColor },
+                    ticks: { color: textColor, font: { family: 'Inter', stepSize: 1 } }
+                }
+            }
+        }
+    });
+});
+</script>
+{% endblock %}

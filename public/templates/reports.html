@@ -1,0 +1,308 @@
+{% extends 'base.html' %}
+
+{% block title %}Attendance Reports{% endblock %}
+{% block subtitle %}Query attendance logs, analyze parameters, and export spreadsheets or PDFs{% endblock %}
+
+{% block content %}
+<div class="glass-panel">
+    <!-- Advanced search filter forms -->
+    <h2 style="font-size: 1.15rem; margin-bottom: 1.25rem;"><i class="fas fa-filter" style="margin-right: 0.5rem; color: var(--accent-primary);"></i> Audit Search Filters</h2>
+    
+    <form id="filter-form" class="filters-row">
+        <!-- Date start -->
+        <div class="form-group">
+            <label for="start_date">Start Date</label>
+            <input type="date" id="start_date" class="form-control">
+        </div>
+        
+        <!-- Date end -->
+        <div class="form-group">
+            <label for="end_date">End Date</label>
+            <input type="date" id="end_date" class="form-control">
+        </div>
+        
+        <!-- Department selector -->
+        <div class="form-group" style="min-width: 180px;">
+            <label for="department">Department</label>
+            <select id="department" class="form-control">
+                <option value="All">All Departments</option>
+                {% for dept in departments %}
+                <option value="{{ dept }}">{{ dept }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        
+        <!-- Search input -->
+        <div class="form-group" style="min-width: 200px;">
+            <label for="search">Keyword Search</label>
+            <input type="text" id="search" class="form-control" placeholder="Name or roll number..." autocomplete="off">
+        </div>
+        
+        <!-- Action Buttons -->
+        <div class="form-group flex-grow-0 d-flex gap-2">
+            <button type="submit" class="btn-primary" title="Search Logs">
+                <i class="fas fa-magnifying-glass"></i> Search
+            </button>
+            <button type="button" id="reset-filters" class="btn-secondary" title="Reset Filters">
+                <i class="fas fa-arrows-rotate"></i>
+            </button>
+        </div>
+    </form>
+</div>
+
+<!-- Output report results panel -->
+<div class="glass-panel mt-4">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem;">
+        <h2 style="font-size: 1.25rem; margin: 0;"><i class="fas fa-list" style="margin-right: 0.5rem; color: var(--accent-green);"></i> Query Results</h2>
+        
+        <!-- Download report outputs buttons -->
+        <div class="d-flex gap-2">
+            <button id="btn-export-excel" class="btn-primary" style="padding: 0.55rem 1rem; font-size: 0.85rem; background: linear-gradient(135deg, #059669 0%, #10b981 100%); box-shadow: 0 4px 10px rgba(16, 185, 129, 0.25);" disabled>
+                <i class="fas fa-file-excel"></i> Export CSV (Excel)
+            </button>
+            <button id="btn-export-pdf" class="btn-primary" style="padding: 0.55rem 1rem; font-size: 0.85rem; background: linear-gradient(135deg, #dc2626 0%, #ef4444 100%); box-shadow: 0 4px 10px rgba(239, 68, 68, 0.25);" disabled>
+                <i class="fas fa-file-pdf"></i> Export PDF
+            </button>
+        </div>
+    </div>
+
+    <!-- Results Table -->
+    <div class="table-responsive">
+        <table class="custom-table" id="reports-table">
+            <thead>
+                <tr>
+                    <th>Roll Number</th>
+                    <th>Name</th>
+                    <th>Department</th>
+                    <th>Date</th>
+                    <th>Time</th>
+                    <th>Method</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody id="reports-tbody">
+                <tr>
+                    <td colspan="7" class="text-secondary" style="text-align: center; padding: 4rem;">
+                        <i class="fas fa-search" style="font-size: 3rem; margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
+                        Select filters and click search to pull logs.
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- jsPDF & AutoTable CDNs for client-side PDF downloads -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.6.0/jspdf.plugin.autotable.min.js"></script>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const filterForm = document.getElementById('filter-form');
+    const resetBtn = document.getElementById('reset-filters');
+    const tbody = document.getElementById('reports-tbody');
+    const excelBtn = document.getElementById('btn-export-excel');
+    const pdfBtn = document.getElementById('btn-export-pdf');
+    
+    let currentRecords = []; // Holds matching query lists for PDF compilation
+
+    // Initial Date Default values (Start: Today - 6 days, End: Today)
+    const today = new Date().toISOString().slice(0, 10);
+    const lastWeek = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    document.getElementById('start_date').value = lastWeek;
+    document.getElementById('end_date').value = today;
+
+    // Filter submit handler
+    filterForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await fetchRecords();
+    });
+
+    // Reset filters handler
+    resetBtn.addEventListener('click', () => {
+        document.getElementById('start_date').value = lastWeek;
+        document.getElementById('end_date').value = today;
+        document.getElementById('department').value = 'All';
+        document.getElementById('search').value = '';
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" class="text-secondary" style="text-align: center; padding: 4rem;">
+                    <i class="fas fa-search" style="font-size: 3rem; margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
+                    Select filters and click search to pull logs.
+                </td>
+            </tr>
+        `;
+        excelBtn.disabled = true;
+        pdfBtn.disabled = true;
+        currentRecords = [];
+    });
+
+    async function fetchRecords() {
+        const startDate = document.getElementById('start_date').value;
+        const endDate = document.getElementById('end_date').value;
+        const dept = document.getElementById('department').value;
+        const search = document.getElementById('search').value;
+
+        // Build query string
+        const params = new URLSearchParams({
+            start_date: startDate,
+            end_date: endDate,
+            department: dept,
+            search: search
+        });
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="7" class="text-secondary" style="text-align: center; padding: 4rem;">
+                    <i class="fas fa-spinner fa-spin" style="font-size: 3rem; margin-bottom: 1rem; display: block; opacity: 0.7; color: var(--accent-primary);"></i>
+                    Querying records ledger...
+                </td>
+            </tr>
+        `;
+
+        try {
+            const response = await fetch(`/api/reports/query?${params.toString()}`);
+            const data = await response.json();
+
+            tbody.innerHTML = '';
+            currentRecords = data;
+
+            if (data.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="7" class="text-secondary" style="text-align: center; padding: 4rem;">
+                            <i class="fas fa-folder-open" style="font-size: 3rem; margin-bottom: 1rem; display: block; opacity: 0.5;"></i>
+                            No attendance records match your parameters.
+                        </td>
+                    </tr>
+                `;
+                excelBtn.disabled = true;
+                pdfBtn.disabled = true;
+                return;
+            }
+
+            // Populate rows
+            data.forEach(log => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td><strong>${log.roll_number}</strong></td>
+                    <td>${log.name}</td>
+                    <td>${log.department}</td>
+                    <td>${log.date}</td>
+                    <td>${log.time}</td>
+                    <td>${log.method}</td>
+                    <td><span class="badge badge-success"><i class="fas fa-check"></i> Present</span></td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            // Activate download features
+            excelBtn.disabled = false;
+            pdfBtn.disabled = false;
+
+        } catch (err) {
+            console.error(err);
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="7" class="text-secondary" style="text-align: center; padding: 4rem; color: var(--accent-red);">
+                        <i class="fas fa-circle-exclamation" style="font-size: 3rem; margin-bottom: 1rem; display: block;"></i>
+                        Server Connection Error. Failed to retrieve reports.
+                    </td>
+                </tr>
+            `;
+            excelBtn.disabled = true;
+            pdfBtn.disabled = true;
+        }
+    }
+
+    // Excel (CSV) backend exporter link redirector
+    excelBtn.addEventListener('click', () => {
+        const startDate = document.getElementById('start_date').value;
+        const endDate = document.getElementById('end_date').value;
+        const dept = document.getElementById('department').value;
+        const search = document.getElementById('search').value;
+
+        const params = new URLSearchParams({
+            start_date: startDate,
+            end_date: endDate,
+            department: dept,
+            search: search
+        });
+        
+        window.location.href = `/api/export/excel?${params.toString()}`;
+    });
+
+    // Browser-native client-side PDF renderer
+    pdfBtn.addEventListener('click', () => {
+        if (currentRecords.length === 0) return;
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('p', 'mm', 'a4');
+        
+        // Add futuristic Title header
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(22);
+        doc.setTextColor(49, 46, 129); // #312e81 (Deep indigo)
+        doc.text("SMART ATTENDANCE SYSTEM", 105, 18, { align: "center" });
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        doc.setTextColor(100, 116, 139); // #64748b (Slate)
+        const timestamp = new Date().toLocaleString();
+        doc.text(`Official Attendance Audit Ledger Log — Exported on ${timestamp}`, 105, 25, { align: "center" });
+
+        // Add details stats overview
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(17, 24, 39); // Dark grey
+        
+        const startDateVal = document.getElementById('start_date').value || "All Time";
+        const endDateVal = document.getElementById('end_date').value || "All Time";
+        const deptVal = document.getElementById('department').value;
+        
+        doc.text(`Parameters: Date Range [ ${startDateVal} to ${endDateVal} ] | Dept: [ ${deptVal} ] | Records Count: [ ${currentRecords.length} ]`, 15, 34);
+
+        // Prepare table data
+        const headers = [["Roll Number", "Student Name", "Department", "Date", "Time", "Method"]];
+        const body = currentRecords.map(r => [
+            r.roll_number,
+            r.name,
+            r.department.split(' ').pop().replace(/[()]/g, ''), // Shorten dept label
+            r.date,
+            r.time,
+            r.method
+        ]);
+
+        // AutoTable PDF Renderer
+        doc.autoTable({
+            startY: 38,
+            head: headers,
+            body: body,
+            theme: 'striped',
+            headStyles: { fillColor: [49, 46, 129] }, // Deep indigo background
+            styles: { font: 'helvetica', fontSize: 9, cellPadding: 2.5 },
+            alternateRowStyles: { fillColor: [248, 250, 252] },
+            margin: { left: 15, right: 15 },
+            columnStyles: {
+                0: { cellWidth: 25 },
+                1: { cellWidth: 48 },
+                2: { cellWidth: 32 },
+                3: { cellWidth: 25 },
+                4: { cellWidth: 25 },
+                5: { cellWidth: 25 }
+            }
+        });
+
+        // Trigger file download
+        const fileDate = new Date().toISOString().slice(0, 10);
+        doc.save(`attendance_report_${fileDate}.pdf`);
+        showToast('PDF Exported', 'Attendance report PDF has been downloaded.', 'success');
+    });
+
+    // Auto-run queries on load
+    fetchRecords();
+});
+</script>
+{% endblock %}

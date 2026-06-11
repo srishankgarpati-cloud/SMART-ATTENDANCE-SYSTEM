@@ -1,0 +1,466 @@
+{% extends 'base.html' %}
+
+{% block title %}Live Scanner Chamber{% endblock %}
+{% block subtitle %}Futuristic real-time face scan check-ins and session logging{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <!-- Scanner preview feed -->
+    <div class="col-lg-7">
+        <div class="glass-panel" style="text-align: center;">
+            <h2 style="font-size: 1.25rem; margin-bottom: 1.25rem;"><i class="fas fa-satellite-dish" style="margin-right: 0.5rem; color: var(--accent-primary);"></i> Holographic Cam Scanner</h2>
+            
+            <div class="scanner-chamber">
+                <video id="webcam" class="webcam-feed" autoplay muted></video>
+                <canvas id="overlay-canvas" class="scanner-overlay-canvas" width="640" height="480"></canvas>
+                <div class="scanner-hud">
+                    <div class="scanner-hud-border hud-top-left"></div>
+                    <div class="scanner-hud-border hud-top-right"></div>
+                    <div class="scanner-hud-border hud-bottom-left"></div>
+                    <div class="scanner-hud-border hud-bottom-right"></div>
+                    <div class="scanner-laser-line"></div>
+                </div>
+                
+                <div class="scanner-status">
+                    <div id="status-dot" class="scanner-status-dot bg-warning"></div>
+                    <span id="status-label">Loading Face Networks...</span>
+                </div>
+            </div>
+            
+            <div class="mt-3 text-secondary" style="font-size: 0.85rem; font-style: italic;">
+                The system scans faces every second and registers check-ins automatically.
+            </div>
+        </div>
+    </div>
+
+    <!-- Live logs and manual check-in -->
+    <div class="col-lg-5 d-flex flex-column gap-4">
+        <!-- Manual override card -->
+        <div class="glass-panel">
+            <h2 style="font-size: 1.15rem; margin-bottom: 1rem;"><i class="fas fa-keyboard" style="margin-right: 0.5rem; color: var(--accent-secondary);"></i> Manual Attendance Override</h2>
+            <form id="manual-attendance-form" class="d-flex gap-2">
+                <input type="text" id="manual_roll_number" class="form-control" placeholder="Enter Roll Number" required autocomplete="off">
+                <button type="submit" class="btn-primary" style="padding: 0 1.5rem;" title="Mark Attendance Manual">
+                    <i class="fas fa-plus"></i>
+                </button>
+            </form>
+        </div>
+
+        <!-- Real-time logs ledger -->
+        <div class="glass-panel flex-grow-1" style="display: flex; flex-direction: column;">
+            <h2 style="font-size: 1.15rem; margin-bottom: 1.25rem;"><i class="fas fa-list-check" style="margin-right: 0.5rem; color: var(--accent-green);"></i> Active Scan Session Ledger</h2>
+            
+            <div class="table-responsive flex-grow-1" style="max-height: 310px; overflow-y: auto;">
+                <table class="custom-table" style="margin-top: 0;">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Student Name</th>
+                            <th>Dept</th>
+                            <th>Time</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="realtime-logs-body">
+                        <tr class="empty-placeholder">
+                            <td colspan="5" class="text-secondary" style="text-align: center; padding: 3rem 1rem;">
+                                <i class="fas fa-radar" style="font-size: 2rem; margin-bottom: 0.75rem; display: block; opacity: 0.5; animation: pulse 2s infinite;"></i>
+                                Awaiting scan logs...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<!-- Load Face-API.js from CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const video = document.getElementById('webcam');
+    const overlayCanvas = document.getElementById('overlay-canvas');
+    const statusDot = document.getElementById('status-dot');
+    const statusLabel = document.getElementById('status-label');
+    const logsBody = document.getElementById('realtime-logs-body');
+    const manualRegForm = document.getElementById('manual-attendance-form');
+    
+    let stream = null;
+    let detectionInterval = null;
+    let isProcessing = false;
+    let faceMatcher = null;
+    let registeredStudents = {}; // Keep map of ID -> student details
+    let sessionAttendanceLogs = new Set(); // Track checked-in student IDs during this active browser session
+
+    // Play synthesized cyber check-in chimes via browser Web Audio API
+    function playChime(isSuccess = true) {
+        try {
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContext) return;
+            const audioCtx = new AudioContext();
+            
+            if (isSuccess) {
+                // High pitch pleasant double chime
+                const osc1 = audioCtx.createOscillator();
+                const osc2 = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                
+                osc1.type = 'sine';
+                osc2.type = 'sine';
+                
+                osc1.frequency.setValueAtTime(523.25, audioCtx.currentTime); // C5
+                osc2.frequency.setValueAtTime(659.25, audioCtx.currentTime); // E5
+                
+                gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+                
+                osc1.connect(gain);
+                osc2.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                osc1.start();
+                osc2.start();
+                
+                setTimeout(() => {
+                    try {
+                        const osc3 = audioCtx.createOscillator();
+                        const gain2 = audioCtx.createGain();
+                        osc3.frequency.setValueAtTime(783.99, audioCtx.currentTime); // G5
+                        gain2.gain.setValueAtTime(0.06, audioCtx.currentTime);
+                        gain2.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+                        osc3.connect(gain2);
+                        gain2.connect(audioCtx.destination);
+                        osc3.start();
+                        osc3.stop(audioCtx.currentTime + 0.25);
+                    } catch (e) {}
+                }, 80);
+                
+                osc1.stop(audioCtx.currentTime + 0.4);
+                osc2.stop(audioCtx.currentTime + 0.4);
+            } else {
+                // Low pitch buzz beep
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(140, audioCtx.currentTime);
+                osc.frequency.linearRampToValueAtTime(90, audioCtx.currentTime + 0.25);
+                
+                gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.25);
+                
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.3);
+            }
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    // Load AI networks & load vector keys
+    async function initSystem() {
+        try {
+            const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+            statusLabel.textContent = "Loading face models...";
+            await faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL);
+            await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+            await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+            
+            statusLabel.textContent = "Loading database vectors...";
+            const res = await fetch('/api/students_descriptors');
+            const studentsData = await res.json();
+            
+            const labeledDescriptors = [];
+            studentsData.forEach(student => {
+                registeredStudents[student.id] = student;
+                
+                // Map numeric lists back to Float32Array descriptors
+                const floatDescriptors = student.descriptor.map(desc => new Float32Array(desc));
+                labeledDescriptors.push(new faceapi.LabeledFaceDescriptors(
+                    student.id.toString(),
+                    floatDescriptors
+                ));
+            });
+            
+            if (labeledDescriptors.length > 0) {
+                // Match threshold = 0.5 (smaller value = tighter matching)
+                faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.5);
+                statusLabel.textContent = `Awaiting webcam stream...`;
+                initCamera();
+            } else {
+                statusLabel.textContent = "No registered students.";
+                statusDot.className = "scanner-status-dot bg-warning";
+                showToast('Database empty', 'Please register at least one student face first.', 'info');
+            }
+        } catch (e) {
+            console.error('Initialization error:', e);
+            statusLabel.textContent = "Initialization failed";
+            statusDot.className = "scanner-status-dot bg-danger";
+            showToast('System Error', 'Failed to connect databases or load models.', 'error');
+        }
+    }
+
+    async function initCamera() {
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { width: 640, height: 480, facingMode: 'user' }
+            });
+            video.srcObject = stream;
+            
+            video.onloadedmetadata = () => {
+                resizeOverlay();
+                window.addEventListener('resize', resizeOverlay);
+                
+                statusDot.className = "scanner-status-dot scanning";
+                statusLabel.textContent = "Scanning Chamber Active";
+                
+                // Run webcam tracking loops
+                detectionInterval = setInterval(processScannerFrame, 800); // scan every 800ms
+            };
+        } catch (err) {
+            console.error(err);
+            statusLabel.textContent = "Webcam error";
+            statusDot.className = "scanner-status-dot bg-danger";
+            showToast('Camera Error', 'Webcam initialization failed.', 'error');
+        }
+    }
+
+    function resizeOverlay() {
+        overlayCanvas.width = video.clientWidth;
+        overlayCanvas.height = video.clientHeight;
+    }
+
+    function clearOverlay() {
+        const ctx = overlayCanvas.getContext('2d');
+        ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    }
+
+    // Run frame classification
+    async function processScannerFrame() {
+        if (isProcessing || !faceMatcher) return;
+        isProcessing = true;
+
+        try {
+            // Find faces, extract landmarks, compute descriptors
+            const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
+                .withFaceLandmarks()
+                .withFaceDescriptors();
+            
+            const ctx = overlayCanvas.getContext('2d');
+            ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+            
+            if (detections.length === 0) {
+                statusLabel.textContent = "Scanning chamber empty...";
+                isProcessing = false;
+                return;
+            }
+
+            statusLabel.textContent = `Analyzing ${detections.length} face(s)...`;
+            
+            const scaleX = overlayCanvas.width / 640;
+            const scaleY = overlayCanvas.height / 480;
+
+            for (const det of detections) {
+                const bestMatch = faceMatcher.findBestMatch(det.descriptor);
+                const matchedId = bestMatch.label;
+                const distance = bestMatch.distance;
+                
+                let isRecognized = matchedId !== 'unknown';
+                let student = isRecognized ? registeredStudents[matchedId] : null;
+                
+                // Draw HUD boxes (video is mirrored, so we invert box X coordinates)
+                // Box details: det.detection.box (x, y, width, height)
+                const { x, y, width, height } = det.detection.box;
+                const mappedX = (640 - x - width) * scaleX;
+                const mappedY = y * scaleY;
+                const mappedW = width * scaleX;
+                const mappedH = height * scaleY;
+                
+                const color = isRecognized ? '#10b981' : '#ef4444'; // Neon Green vs Neon Red
+                
+                // Draw brackets
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = color;
+                
+                const offset = 8;
+                
+                // Top Left
+                ctx.beginPath();
+                ctx.moveTo(mappedX, mappedY + offset);
+                ctx.lineTo(mappedX, mappedY);
+                ctx.lineTo(mappedX + offset, mappedY);
+                ctx.stroke();
+                
+                // Top Right
+                ctx.beginPath();
+                ctx.moveTo(mappedX + mappedW - offset, mappedY);
+                ctx.lineTo(mappedX + mappedW, mappedY);
+                ctx.lineTo(mappedX + mappedW, mappedY + offset);
+                ctx.stroke();
+                
+                // Bottom Left
+                ctx.beginPath();
+                ctx.moveTo(mappedX, mappedY + mappedH - offset);
+                ctx.lineTo(mappedX, mappedY + mappedH);
+                ctx.lineTo(mappedX + offset, mappedY + mappedH);
+                ctx.stroke();
+                
+                // Bottom Right
+                ctx.beginPath();
+                ctx.moveTo(mappedX + mappedW - offset, mappedY + mappedH);
+                ctx.lineTo(mappedX + mappedW, mappedY + mappedH);
+                ctx.lineTo(mappedX + mappedW, mappedY + mappedH - offset);
+                ctx.stroke();
+                
+                // Draw text labels
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                
+                let textLabel = isRecognized ? student.name : "Unknown Subject";
+                const txtW = ctx.measureText(textLabel).width;
+                ctx.fillRect(mappedX, mappedY - 24, txtW + 14, 20);
+                
+                ctx.fillStyle = color;
+                ctx.font = "bold 12px 'Outfit', sans-serif";
+                ctx.fillText(textLabel, mappedX + 7, mappedY - 9);
+                
+                // Mark DB logs if recognized and not processed yet
+                if (isRecognized && !sessionAttendanceLogs.has(student.id)) {
+                    sessionAttendanceLogs.add(student.id); // Add immediately to prevent duplicate async triggers
+                    markStudentPresent(student.id);
+                }
+            }
+        } catch (e) {
+            console.error('Scan loop error:', e);
+        } finally {
+            isProcessing = false;
+        }
+    }
+
+    async function markStudentPresent(studentId) {
+        try {
+            const res = await fetch('/api/mark_attendance', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ student_id: studentId })
+            });
+            const result = await res.json();
+            
+            if (result.success) {
+                playChime(true);
+                appendLogToTable({
+                    roll_number: result.roll_number,
+                    name: result.name,
+                    department: result.department,
+                    time: result.time
+                });
+                
+                if (result.already_marked) {
+                    showToast('Scan Checked', `${result.name} is already logged today.`, 'info');
+                } else {
+                    showToast('Attendance Logged', `${result.name} logged successfully.`, 'success');
+                }
+            } else {
+                sessionAttendanceLogs.delete(studentId); // Reset block on error
+            }
+        } catch (e) {
+            console.error(e);
+            sessionAttendanceLogs.delete(studentId); // Reset block on error
+        }
+    }
+
+    function appendLogToTable(log) {
+        if (!logsBody) return;
+        
+        const emptyRow = logsBody.querySelector('.empty-placeholder');
+        if (emptyRow) emptyRow.remove();
+
+        const tr = document.createElement('tr');
+        tr.style.opacity = '0';
+        tr.style.transform = 'translateX(-20px)';
+        tr.innerHTML = `
+            <td><strong>${log.roll_number}</strong></td>
+            <td>${log.name}</td>
+            <td>${log.department.split(' ').pop().replace(/[()]/g, '')}</td>
+            <td>${log.time}</td>
+            <td><span class="badge badge-success"><i class="fas fa-check"></i> Present</span></td>
+        `;
+        
+        logsBody.insertBefore(tr, logsBody.firstChild);
+        
+        setTimeout(() => {
+            tr.style.transition = 'all 0.4s ease';
+            tr.style.opacity = '1';
+            tr.style.transform = 'translateX(0)';
+        }, 50);
+    }
+
+    // Manual Form Log Override
+    if (manualRegForm) {
+        manualRegForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const submitBtn = manualRegForm.querySelector('button[type="submit"]');
+            const rollInput = document.getElementById('manual_roll_number');
+            const rollVal = rollInput.value.trim();
+
+            if (!rollVal) return;
+
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+
+            try {
+                const response = await fetch('/api/attendance/manual', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ roll_number: rollVal })
+                });
+                const result = await response.json();
+
+                if (result.success) {
+                    playChime(true);
+                    appendLogToTable({
+                        roll_number: result.log.roll_number,
+                        name: result.log.name,
+                        department: result.log.department,
+                        time: result.log.time
+                    });
+                    
+                    if (result.already_marked) {
+                        showToast('Already Marked', result.message, 'info');
+                    } else {
+                        showToast('Attendance Logged', result.message, 'success');
+                    }
+                    rollInput.value = '';
+                } else {
+                    showToast('Invalid ID', result.message || 'Marking manual attendance failed.', 'error');
+                    playChime(false);
+                }
+            } catch (err) {
+                console.error(err);
+                showToast('Server Error', 'Failed to connect server.', 'error');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fas fa-plus"></i>';
+            }
+        });
+    }
+
+    // Start scanner loading
+    initSystem();
+
+    window.addEventListener('beforeunload', () => {
+        if (detectionInterval) clearInterval(detectionInterval);
+        if (stream) {
+            stream.getTracks().forEach(track => track.stop());
+        }
+    });
+});
+</script>
+{% endblock %}
