@@ -16,9 +16,16 @@ class Config:
         f'sqlite:///{os.path.join(BASE_DIR, "attendance.db")}'
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+
+    # Google Apps Script Web App URL for syncing student/attendance data
+    GOOGLE_SHEETS_WEBAPP_URL = os.environ.get(
+        'GOOGLE_SHEETS_WEBAPP_URL',
+        'https://script.google.com/macros/s/AKfycby4WafSeTXaNaN1rcF9-wgTSuFBoqrigb5Ef9mRuh8HmOGo65wYsn-9C8oWDGTsfp0-/exec'
+    )
     
     # Face recognition directories
-    UPLOAD_FOLDER = os.path.join(BASE_DIR, 'static', 'uploads')
+    FACE_DATA_FOLDER = os.path.join(BASE_DIR, 'f_data')
+    UPLOAD_FOLDER = FACE_DATA_FOLDER
     MODEL_FOLDER = os.path.join(BASE_DIR, 'static', 'models')
     
     # Create directories if they do not exist

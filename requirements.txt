@@ -1,5 +1,6 @@
 Flask
 Flask-SQLAlchemy
+requests
 opencv-python
 opencv-contrib-python
 numpy

@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -15,6 +16,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     {% block head %}{% endblock %}
 </head>
+
 <body>
     <div class="app-container">
         <!-- Sidebar Navigation -->
@@ -23,7 +25,7 @@
                 <i class="fas fa-fingerprint brand-logo"></i>
                 <span class="brand-text">AURA SCAN</span>
             </div>
-            
+
             <nav class="nav-menu">
                 <li class="nav-item {% if request.path == '/' %}active{% endif %}">
                     <a href="{{ url_for('dashboard') }}">
@@ -56,7 +58,7 @@
                     </a>
                 </li>
             </nav>
-            
+
             <div class="sidebar-footer">
                 <span class="text-muted" style="font-size: 0.8rem;">System v1.2</span>
                 <button id="theme-toggle" class="theme-toggle-btn" title="Toggle Theme">
@@ -68,25 +70,27 @@
         <!-- Main Body Workspace -->
         <main class="main-content">
             {% if content_error %}
-                <div class="glass-panel" style="text-align: center; padding: 4rem;">
-                    <i class="fas fa-exclamation-triangle" style="font-size: 4rem; color: var(--accent-red); margin-bottom: 1.5rem;"></i>
-                    <h2 style="margin-bottom: 0.5rem;">{{ content_error }}</h2>
-                    <p class="text-secondary">The page you requested is not available.</p>
-                    <a href="{{ url_for('dashboard') }}" class="btn-primary" style="margin-top: 1.5rem;">Back to Dashboard</a>
-                </div>
+            <div class="glass-panel" style="text-align: center; padding: 4rem;">
+                <i class="fas fa-exclamation-triangle"
+                    style="font-size: 4rem; color: var(--accent-red); margin-bottom: 1.5rem;"></i>
+                <h2 style="margin-bottom: 0.5rem;">{{ content_error }}</h2>
+                <p class="text-secondary">The page you requested is not available.</p>
+                <a href="{{ url_for('dashboard') }}" class="btn-primary" style="margin-top: 1.5rem;">Back to
+                    Dashboard</a>
+            </div>
             {% else %}
-                <div class="top-bar">
-                    <div>
-                        <h1 class="page-title">{% block title %}{% endblock %}</h1>
-                        <p class="page-subtitle">{% block subtitle %}{% endblock %}</p>
-                    </div>
-                    <!-- Sidebar Mobile Toggler -->
-                    <button class="sidebar-toggler" id="sidebar-toggle" title="Toggle Sidebar">
-                        <i class="fas fa-bars"></i>
-                    </button>
+            <div class="top-bar">
+                <div>
+                    <h1 class="page-title">{% block title %}{% endblock %}</h1>
+                    <p class="page-subtitle">{% block subtitle %}{% endblock %}</p>
                 </div>
-                
-                {% block content %}{% endblock %}
+                <!-- Sidebar Mobile Toggler -->
+                <button class="sidebar-toggler" id="sidebar-toggle" title="Toggle Sidebar">
+                    <i class="fas fa-bars"></i>
+                </button>
+            </div>
+
+            {% block content %}{% endblock %}
             {% endif %}
         </main>
     </div>
@@ -98,4 +102,5 @@
     <script src="{{ url_for('static', filename='js/main.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
+
 </html>
